@@ -447,6 +447,7 @@ pub const NO_RULES: [u8; 32] = [0; 32];
 /// entry edited, added or removed changes the key of the programs it applies to and of no
 /// other. What an entry's fields mean is this file's and the lowering's code, which are.
 pub fn rules_for(container: &[u8]) -> [u8; 32] {
+    let _wave = super::wave_scope(container);
     let Ok(c) = Container::parse(container) else {
         return NO_RULES;
     };

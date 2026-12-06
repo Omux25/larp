@@ -2179,13 +2179,41 @@ pub(super) fn lane_reads(p: &Program, stage: HwStage, wave64: bool) -> [usize; 3
     n
 }
 
+// Per-container translation scope for the four known failing compute programs.
+// Never change the process-wide adapter mode during parallel shader compilation.
+thread_local! {
+    static HYBRID_WAVE32: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Restores the previous translation choice on all exits, including unwinding.
+/// The marker prevents transferring the guard to another compiler thread.
+pub struct WaveScope {
+    previous: bool,
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+impl Drop for WaveScope {
+    fn drop(&mut self) {
+        HYBRID_WAVE32.set(self.previous);
+    }
+}
+
+/// Select the Wave32 translation forms only for the exact affected containers.
+pub fn wave_scope(container: &[u8]) -> WaveScope {
+    let digest = blake3::hash(container);
+    let hash = u64::from_be_bytes(digest.as_bytes()[..8].try_into().expect("8 bytes"));
+    let targeted = matches!(hash,
+        0xb22a16a178976e1b | 0xa26a38d61f256901 |
+        0x926c46bab3b86bd6 | 0x6871d6e4b3ac9a10);
+    WaveScope { previous: HYBRID_WAVE32.replace(targeted), _thread: std::marker::PhantomData }
+}
+
 /// Whether lowering uses the forms for an adapter limited to 32 lanes.
 pub fn host_uses_wave32() -> bool {
     // (lane pairs: lowered for waves of 64, which the pairing then makes of the host's)
     if LANE_PAIRS.get() {
         return false;
     }
-    HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 32
+    HYBRID_WAVE32.get() || HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 32
 }
 
 pub(super) fn reads_mask_as_data(st: &Structured, i: &Inst) -> bool {
